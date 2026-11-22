@@ -119,7 +119,8 @@
     }
     row(t1, '住所', addrBox);
     if (d.enterTime) row(t1, '搬入時間', str(d.enterTime));
-    if (d.hoist) row(t1, '荷揚げ', str(d.hoist));
+    // v2.8 送る値は今までどおり（車上渡し＝荷上げ料なし／軒先渡し(別途見積)＝荷上げ料あり）。見せ方だけ変える
+    if (d.hoist) row(t1, '荷上げ', /軒先|階段上げ|荷揚げ料|荷上げ料/.test(str(d.hoist)) ? '荷上げ料あり（階段・長い物。配送の方の報告をもとに監督とご相談）' : (str(d.hoist) === '車上渡し' ? '荷上げ料なし（エレベーターで上げる）' : str(d.hoist)));
     if (d.contact || d.phone) {
       var who = document.createDocumentFragment();
       who.appendChild(document.createTextNode(str(d.contact)));
