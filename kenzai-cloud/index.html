@@ -2655,7 +2655,7 @@ body.sheet-open{overflow:hidden;}
           <div class="dl-info-title">お届けの条件</div>
           <span class="dl-info-more">くわしく</span>
         </summary>
-        <div class="dl-info-table"><div class="dl-info-row"><span>締め</span><span>15時までのご注文で、土日祝を除いて中1日（月→水・金→火・土日→水）</span></div><div class="dl-info-row"><span>急ぎ</span><span>次の平日（月〜金）。配送ルートと量しだい・追加料金なし・時間の指定なし。材木店の確認のあと確定</span></div><div class="dl-info-row"><span>時間の指定</span><span>当日中（9〜16時）／AM中（9〜12時）／AM1（9〜10時）。AM1は埋まりやすいので確認のあと確定</span></div><div class="dl-info-row"><span>土曜日</span><span>その都度の相談。材木店の確認のあと確定</span></div><div class="dl-info-row"><span>お休み</span><span>日曜・祝日・年末年始。GW・夏季休暇の休みは別にお知らせします。祝日や連休の前後は遅れることあり</span></div><div class="dl-info-row"><span>配送料</span><span>23区内と神奈川県内は無料（箱根・足柄・小田原などは相談）。ほかは相談</span></div><div class="dl-info-row"><span>荷上げ</span><span>エレベーターに乗れば無料。階段8段以上・長い物が乗らないときは3,000円〜（監督と相談）。乗る長さへのカットは木材1本20円・軽天1本50円</span></div></div>
+        <div class="dl-info-table"><div class="dl-info-row"><span>締め</span><span>15時までのご注文で、土日祝を除いて中1日（月→水・金→火・土日→水）</span></div><div class="dl-info-row"><span>急ぎ</span><span>次の平日（月〜金）。配送ルートと量しだい・追加料金なし・時間の指定なし。材木店の確認のあと確定</span></div><div class="dl-info-row"><span>時間の指定</span><span>当日中（9〜16時）／AM中（9〜12時）／AM1（9〜10時）。AM1と、月曜・金曜・祝日や連休の前後のAM中は確認のあと確定</span></div><div class="dl-info-row"><span>土曜日</span><span>その都度の相談。材木店の確認のあと確定</span></div><div class="dl-info-row"><span>お休み</span><span>日曜・祝日・年末年始。GW・夏季休暇の休みは別にお知らせします。祝日や連休の前後は遅れることあり</span></div><div class="dl-info-row"><span>配送料</span><span>23区内と神奈川県内は無料（箱根・足柄・小田原などは相談）。ほかは相談</span></div><div class="dl-info-row"><span>荷上げ</span><span>エレベーターに乗れば無料。階段8段以上・長い物が乗らないときは3,000円〜（監督と相談）。乗る長さへのカットは木材1本20円・軽天1本50円</span></div></div>
       </details>
     </div>
 
@@ -4465,18 +4465,35 @@ function isDeliverable(d){
 /* ---- v2.8 お届けの条件（材木店の回答 2026-11-21）----
    締め 15時（土日祝は受け付けない＝次の平日の受付）。いつもの便＝受付日から土日祝を除いて2日目（月→水・金→火・土日→水）。
    急ぎ（受付日の次の平日）・土曜・AM1（9〜10時）・配送料の相談が要る住所は「材木店の確認のあと確定」。
+   v2.9（材木店の回答 2026-11-25）：AM中（9〜12時）は基本は確認なし。ただし届け日が月曜・金曜・祝日や連休の前後（前の日か次の日が祝日表に入っている日）なら確認のあと確定。
    ⚠ GAS は届け日を K列・時間の文字を L列（30文字まで）にそのまま入れる＝確認が要るときは時間の文字に「・要確認：理由」を付けて知らせる。
    ⚠ 荷上げで送る値は今までどおり「車上渡し」(荷上げ料なし)／「軒先渡し(別途見積)」(荷上げ料あり)。GAS の KC_HOIST_LABELS と合わせている */
 var DL_CUTOFF_HOUR = 15;
 var DL_AM1 = 'AM1（9〜10時）';
+var DL_AMNAKA = 'AM中（9〜12時）';
 var DL_TIMES = [
   { v: '当日中（9〜16時）', sub: 'いちばん受けてもらいやすい', badge: 'おすすめ' },
-  { v: 'AM中（9〜12時）', sub: '午前中に届く' },
+  { v: DL_AMNAKA, sub: '午前中に届く' },
   { v: DL_AM1, sub: '埋まりやすい時間。材木店の確認のあと確定', cf: true }
 ];
 function isBizDay(d){ var w = d.getDay(); return w >= 1 && w <= 5 && !JP_HOLIDAYS[dateKey(d)]; }
 function addDaysD(d, n){ var x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
 function nextBizDay(d){ var x = addDaysD(d, 1); while (!isBizDay(x)) x = addDaysD(x, 1); return x; }
+// AM中が混み合う日：月曜・金曜・連休の前後（前の日か次の日が祝日・年末年始）
+function amNakaBusyDay(key){
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(key || ''))) return false;
+  var d = keyToDate(key), w = d.getDay();
+  if (w === 1 || w === 5) return true;
+  return !!(JP_HOLIDAYS[dateKey(addDaysD(d, -1))] || JP_HOLIDAYS[dateKey(addDaysD(d, 1))]);
+}
+// その時間の指定に材木店の確認が要るか
+function timeNeedsConfirm(time, key){ return time === DL_AM1 || (time === DL_AMNAKA && amNakaBusyDay(key)); }
+// 時間の指定がむずかしいときの切り替え先
+function timeFallback(time, key){
+  if (time === DL_AM1) return amNakaBusyDay(key) ? DL_TIMES[0].v : DL_AMNAKA;
+  if (time === DL_AMNAKA && amNakaBusyDay(key)) return DL_TIMES[0].v;
+  return '';
+}
 function mdLabel(d){ return (d.getMonth()+1) + '月' + d.getDate() + '日(' + ['日','月','火','水','木','金','土'][d.getDay()] + ')'; }
 function keyToDate(k){ var p = String(k || '').split('-'); return new Date(+p[0], +p[1]-1, +p[2]); }
 // 受付日：15時より前の平日なら今日。15時を過ぎた・土日祝なら次の平日
@@ -4523,7 +4540,7 @@ function deliveryConfirmReasons(){
   var r = [], k = deliveryKind(delivery.date);
   if (k === 'rush') r.push('急ぎ');
   if (k === 'sat') r.push('土曜');
-  if (delivery.time === DL_AM1) r.push('時間');
+  if (timeNeedsConfirm(delivery.time, delivery.date)) r.push('時間');
   if (deliveryFeeArea(delivery.address) === 'ask') r.push('配送料');
   return r;
 }
@@ -4543,7 +4560,11 @@ function deliveryFallbackText(){
   var k = deliveryKind(delivery.date), parts = [];
   if (k === 'rush') parts.push(mdLabel(deliveryCandidates().first) + '（いつもの便）');
   else if (k === 'sat') parts.push(mdLabel(satFallbackDate(delivery.date)));
-  if (delivery.time === DL_AM1) parts.push('AM中（9〜12時）');
+  // 時間の切り替え先は、切り替え先の日で決める（土曜→次の平日が月曜なら AM中も混む日）
+  var dayKey = (k === 'sat') ? dateKey(satFallbackDate(delivery.date)) : delivery.date;
+  var tf = timeFallback(delivery.time, dayKey);
+  if (k === 'sat' && !tf && delivery.time === DL_AMNAKA && amNakaBusyDay(dayKey)) tf = DL_TIMES[0].v;
+  if (tf) parts.push(tf);
   return parts.join('の');
 }
 // いまも選べる日時か。同じ便への追加は元の注文のまま（受付側が元の日時を写す）
@@ -4620,18 +4641,24 @@ function renderDeliveryTimeSelection(){
   var rush = deliveryKind(delivery.date) === 'rush';
   // 急ぎは時間の指定なし（当日中）だけ。前の版の時間帯（午前8時〜など）も当日中に
   if (rush || !DL_TIMES.some(function(t){ return t.v === delivery.time; })) delivery.time = DL_TIMES[0].v;
+  var busy = amNakaBusyDay(delivery.date);
   list.innerHTML = DL_TIMES.map(function(t, i){
     var off = rush && i > 0;
-    var badge = t.badge ? '<span class="gl-time-badge">' + t.badge + '</span>' : (t.cf ? '<span class="gl-time-badge o">確認</span>' : '');
+    var cf = t.cf || (t.v === DL_AMNAKA && busy);
+    var sub = off ? '急ぎのお届けは、時間の指定なし（当日中）だけ' : (t.v === DL_AMNAKA && busy) ? '月曜・金曜・祝日や連休の前後は、材木店の確認のあと確定' : t.sub;
+    var badge = t.badge ? '<span class="gl-time-badge">' + t.badge + '</span>' : (cf ? '<span class="gl-time-badge o">確認</span>' : '');
     return '<label class="gl-row gl-row-radio' + (delivery.time === t.v ? ' selected' : '') + (off ? ' off' : '') + '" data-tval="' + t.v + '">' +
-      '<span class="gl-row-label">' + t.v + '<span class="gl-row-sub">' + (off ? '急ぎのお届けは、時間の指定なし（当日中）だけ' : t.sub) + '</span></span>' +
+      '<span class="gl-row-label">' + t.v + '<span class="gl-row-sub">' + sub + '</span></span>' +
       badge + '<span class="gl-check"></span></label>';
   }).join('');
   list.querySelectorAll('.gl-row-radio').forEach(function(el){
     el.onclick = function(ev){ if (ev) ev.preventDefault(); if (el.classList.contains('off')) return; delivery.time = el.dataset.tval; renderDeliveryTimeSelection(); };
   });
   var ne = document.getElementById('dl-time-notice');
-  if (ne) ne.innerHTML = (delivery.time === DL_AM1) ? '<div class="dl-notice o"><b>AM1（9〜10時）は、材木店の確認のあと確定します。</b>空いていないときは AM中（9〜12時）にお届けします。</div>' : '';
+  var nt = '';
+  if (delivery.time === DL_AM1) nt = '<div class="dl-notice o"><b>AM1（9〜10時）は、材木店の確認のあと確定します。</b>空いていないときは ' + escHtml(deliveryFallbackText()) + ' にお届けします。</div>';
+  else if (timeNeedsConfirm(delivery.time, delivery.date)) nt = '<div class="dl-notice o"><b>月曜・金曜・祝日や連休の前後の AM中（9〜12時）は、材木店の確認のあと確定します。</b>配送が混み合う日のためです。空いていないときは ' + escHtml(deliveryFallbackText()) + ' にお届けします。</div>';
+  if (ne) ne.innerHTML = nt;
 }
 function renderDeliveryHoist(){
   document.querySelectorAll('#sc-delivery .dl-hoist').forEach(function(el){
