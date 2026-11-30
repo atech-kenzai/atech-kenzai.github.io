@@ -3003,6 +3003,31 @@ var KC_STORE = (function(){
     removeItem: function(k){ safe(function(){ window.localStorage.removeItem(pre + k); }); }
   };
 })();
+// v3.0 招待：LIFF の URL（…?invite=<鍵>）で開かれたら鍵を覚える。最初は liff.state の中に入ってくるので両方を見る。
+// LINE の確認でページが開き直しても残るよう、このタブの間だけ覚える（使ったら消す）
+var KC_INVITE = (function(){
+  function pick(q){ var m = String(q || '').match(/[?&]invite=([0-9a-f]{32})(?:[&#]|$)/); return m ? m[1] : ''; }
+  var k = pick(location.search);
+  if (!k) { try { var st = new URLSearchParams(location.search).get('liff.state'); if (st) k = pick('?' + st.replace(/^[^?]*\?/, '')); } catch(e) {} }
+  try { if (k) sessionStorage.setItem('kc_invite', k); else k = sessionStorage.getItem('kc_invite') || ''; } catch(e) {}
+  return k;
+})();
+function dropInviteParam(q){ return String(q || '').replace(/([?&])invite=[^&#]*(&?)/, function(_, a, b){ return b ? a : ''; }).replace(/[?&]$/, ''); }
+function clearInvite(){
+  KC_INVITE = '';
+  try { sessionStorage.removeItem('kc_invite'); } catch(e) {}
+  try {
+    var u = new URL(location.href), changed = false;
+    if (u.searchParams.has('invite')) { u.searchParams.delete('invite'); changed = true; }
+    var st = u.searchParams.get('liff.state');
+    if (st && /invite=/.test(st)) {
+      var st2 = dropInviteParam(st);
+      if (st2 && st2 !== '/' && st2 !== '?') u.searchParams.set('liff.state', st2); else u.searchParams.delete('liff.state');
+      changed = true;
+    }
+    if (changed) history.replaceState(null, '', u.pathname + u.search + u.hash);
+  } catch(e) {}
+}
 var GAS_URL = "https://script.google.com/macros/s/AKfycbyven-raoEb3V7PfsjZTHWT5XPYxdAPjvbmOIrldTd-YmKvYIVrFkIGZ27fPqhuCel7/exec";
 
 // onclick="f('…')" に埋め込む ID 用。英数字・_・- 以外を落とす（HTML エスケープでは JS 文字列は守れないため）
@@ -3359,7 +3384,8 @@ function fallbackLogin() {
 var lineProfile = null;
 
 // GAS への POST。応答(JSON)を読む。text/plain にすると preflight なしで送れ、GAS の応答も読める。
-function gasPost(payload){
+function gasPost(payload, opts){
+  opts = opts || {};
   return fetch(GAS_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -3371,7 +3397,7 @@ function gasPost(payload){
   }).then(function(j){
     // LINE の ID トークンが切れていた（開いたまま1時間たった等）→ LINE の確認をし直して開き直す。
     // ページが開き直るので、この呼び出しの結果は返さない（し直せないときは、そのまま返して呼び出し側が知らせる）
-    if (j && j.ok === false && j.error === 'line_token_expired' && refreshLineLogin('expired')) return new Promise(function(){});
+    if (j && j.ok === false && j.error === 'line_token_expired' && !opts.background && refreshLineLogin('expired')) return new Promise(function(){});
     return j;
   });
 }
@@ -3398,16 +3424,18 @@ function ensureOwner(uid){
     try { var me = JSON.parse(KC_STORE.getItem('kenzai_me') || 'null'); if (me && me.uid) prev = me.uid; } catch(e) {}
   }
   if (prev && prev !== uid) {
-    ['kenzai_history', 'kenzai_pending_order', 'kenzai_me', 'kenzai_sites', 'kenzai_company', 'kenzai_user'].forEach(function(k){ KC_STORE.removeItem(k); });
+    ['kenzai_history', 'kenzai_pending_order', 'kenzai_me', 'kenzai_sites', 'kenzai_sites_dirty', 'kenzai_company', 'kenzai_user'].forEach(function(k){ KC_STORE.removeItem(k); });
     HISTORY_DATA.length = 0;
     sites = []; sitesLoaded = false;
   }
   KC_STORE.setItem('kenzai_owner', uid);
 }
 
+var inviteToast = '';
 function checkMembership(){
   var uid = identityKey();
   ensureOwner(uid);
+  if (KC_INVITE && KC_PLATFORM === 'line') { useInvite(); return; }
   showLoading(true);
   gasPost(Object.assign({ action: 'getMe' }, authPayload()))
     .then(function(me){
@@ -3418,11 +3446,20 @@ function checkMembership(){
       }
       if (!me || !me.ok) throw new Error((me && me.error) || 'getMe failed');
       if (me.suggestedName && lineProfile) lineProfile.displayName = me.suggestedName;
+      if (!me.registered && storedInvite()) {
+        // 招待を確かめられなかった人：自分で登録させず、「もう一度確かめる」で招待をやり直してもらう
+        showPending('');
+        var t1 = document.getElementById('pending-title'); if (t1) t1.textContent = '招待を確かめられませんでした';
+        var m1 = document.getElementById('pending-msg'); if (m1) m1.textContent = '混み合っています。少しおいて「もう一度確かめる」を押してください。';
+        return;
+      }
       if (!me.registered) { showRegister(); return; }
       if (!me.approved) { showPending(me.name); return; }
       applyMe(me);
+      mergeServerSites(me.sites);   // v3.0：サーバーに持っている自分の現場と合わせる
       syncHistoryFromServer();
       initHome();
+      if (inviteToast) { showToast(inviteToast, true); inviteToast = ''; }
       restoreResume();   // LINE の確認をし直して開き直したときは、かごの中身・届け先を戻す（v2.7）
     })
     .catch(function(err){
@@ -3443,7 +3480,57 @@ function checkMembership(){
       var m = document.getElementById('pending-msg'); if (m) m.textContent = '電波の良い所で「もう一度確かめる」を押してください。';
     });
 }
-function recheckMembership(){ checkMembership(); }
+function storedInvite(){ try { return sessionStorage.getItem('kc_invite') || ''; } catch(e) { return ''; } }
+function recheckMembership(){
+  // 招待を確かめられなかったときは、覚えておいた招待をもう一度使う
+  if (!KC_INVITE) { try { KC_INVITE = sessionStorage.getItem('kc_invite') || ''; } catch(e) {} }
+  checkMembership();
+}
+
+/* --- v3.0 招待：管理側が人と現場を先に入れた招待の URL で開いたら、登録・承認済み・現場入りで始める --- */
+var INVITE_ERRORS = {
+  invite_used: 'この招待はもう使われています。a-tech の担当者に新しい招待を頼んでください',
+  invite_expired: 'この招待は期限が切れています。a-tech の担当者に新しい招待を頼んでください',
+  invite_not_found: 'この招待は見つかりませんでした。a-tech の担当者に新しい招待を頼んでください'
+};
+function useInvite(){
+  var key = KC_INVITE;
+  showLoading(true);
+  gasPost(Object.assign({ action: 'useInvite', invite: key }, authPayload()))
+    .then(function(r){
+      showLoading(false);
+      if (r && !r.ok && /^line_(auth_failed|not_configured|token_required|token_expired)$/.test(r.error || '')) {
+        clearInvite();
+        showStartError('本人を確かめられませんでした', 'LINE のアプリから招待のリンクを開き直してください。続くときは a-tech の担当者に知らせてください。');
+        return;
+      }
+      if (r && r.ok) {
+        clearInvite();
+        mergeServerSites(r.sites);
+        var st = r.site || {};
+        inviteToast = r.first === false ? '登録済みです'
+          : ('登録しました' + (st.anken ? '（現場 ' + st.anken + ' ' + (st.name || '') + '）' : (r.siteFull ? '（現場が10あるので、招待の現場は入れていません）' : '')));
+      } else if (r && INVITE_ERRORS[r.error]) {
+        clearInvite();   // 使えない招待（使用済み・期限切れ・ない）はもう使わない
+        inviteToast = '';
+        showToast(INVITE_ERRORS[r.error], false);
+      } else {
+        // 混んでいる・LINE につながらない など：招待はこのタブに残し、「もう一度確かめる」でやり直す
+        KC_INVITE = '';
+        inviteToast = '';
+        showToast('混み合っていて招待を確かめられませんでした。少しおいて「もう一度確かめる」か、招待のリンクを開き直してください', false);
+      }
+      checkMembership();
+    })
+    .catch(function(err){
+      // 電波が悪い：招待はこのタブに覚えたまま、いつもの確認に進む（開き直すともう一度使う）
+      showLoading(false);
+      console.warn('[invite] failed', err);
+      KC_INVITE = '';
+      showToast('招待を確かめられませんでした。電波の良い所で招待のリンクを開き直してください', false);
+      checkMembership();
+    });
+}
 
 function showRegister(){
   var n = document.getElementById('reg-name');
@@ -3545,7 +3632,7 @@ function loadMonthlySummary() {
     return p.length >= 2 && Number(p[0]) === y && Number(p[1]) === m;
   }
   var list = (Array.isArray(HISTORY_DATA) ? HISTORY_DATA : []).filter(function(o){
-    return o && isThisMonth(o.date) && o.status !== 'cancel';
+    return o && isThisMonth(o.date) && o.status !== 'cancel' && !o.demo;
   });
   var total = 0, items = 0, hoist = 0;
   list.forEach(function(o){
@@ -4356,6 +4443,52 @@ function persistSites(){
   try { KC_STORE.setItem('kenzai_sites', JSON.stringify(sites)); }
   catch (e) { console.warn('[sites] persist failed', e); }
 }
+// v3.0：現場はサーバーにも人ごとに持つ（スマホを替えても・招待で入れた現場も出る）
+function siteKey(x){ return (x.anken || '') + '|' + (x.name || ''); }
+function fromServerSite(x){
+  return { id: String(x.id || ('s' + Date.now())), anken: x.anken || '', name: x.name || '', address: x.address || '',
+    contact: x.contact || '未設定', phone: x.phone || '', enterTime: x.enterTime || '指定なし', memo: x.memo || '' };
+}
+// サーバーの一覧を土台に、端末にだけある現場を足す。送り損ねた直し（dirty）があれば端末の方を使う。違いがあればサーバーに送る
+function mergeServerSites(list){
+  if (!Array.isArray(list) || KC_PLATFORM === 'lw' || isDemoMode()) return;
+  ensureSites();
+  var dirty = KC_STORE.getItem('kenzai_sites_dirty') === '1';
+  var server = list.map(fromServerSite);
+  var merged = dirty ? sites.slice() : server.slice();
+  var base = dirty ? server : sites;
+  base.forEach(function(x){
+    if (!merged.some(function(m){ return m.id === x.id || siteKey(m) === siteKey(x); })) merged.push(x);
+  });
+  merged = merged.slice(0, MAX_SITES);
+  var same = JSON.stringify(merged.map(siteKey)) === JSON.stringify(server.map(siteKey)) && !dirty;
+  sites = merged;
+  persistSites();
+  if (!same) pushSitesToServer();
+  if (document.getElementById('sc-site-list') && document.getElementById('sc-site-list').classList.contains('active')) renderSiteListScreen();
+}
+function sitesPayload(){
+  return sites.filter(function(x){ return !isSampleSite(x); }).map(function(x){
+    return { id: x.id, anken: x.anken || '', name: x.name, address: x.address, contact: x.contact, phone: x.phone || '', enterTime: x.enterTime, memo: x.memo || '' };
+  });
+}
+var sitesPushing = false, sitesPushAgain = false;
+function pushSitesToServer(){
+  if (KC_PLATFORM === 'lw' || !hasIdentity() || isDemoMode()) return;   // ?demo=1 の見本の現場はサーバーに送らない
+  KC_STORE.setItem('kenzai_sites_dirty', '1');
+  if (sitesPushing) { sitesPushAgain = true; return; }   // 1本ずつ（送っている間の直しは、終わってから最新を送る）
+  sitesPushing = true;
+  var sent = JSON.stringify(sitesPayload());
+  var ok = false;
+  gasPost(Object.assign({ action: 'saveMySites', sites: JSON.parse(sent) }, authPayload()), { background: true })
+    .then(function(r){ ok = !!(r && r.ok); if (!ok) console.warn('[sites] save failed', r && r.error); })
+    .catch(function(e){ console.warn('[sites] save failed', e); })
+    .then(function(){
+      sitesPushing = false;
+      if (sitesPushAgain) { sitesPushAgain = false; pushSitesToServer(); return; }
+      if (ok && sent === JSON.stringify(sitesPayload())) KC_STORE.removeItem('kenzai_sites_dirty');
+    });
+}
 
 function renderDeliveryScreen(){
   ensureSites();
@@ -4994,6 +5127,7 @@ function onOrderAccepted(r, oid, dl, now){
       site: delivery.site || '—',
       ankenCode: r.ankenCode || delivery.anken || '',
       parentOrderId: r.parentOrderId || '',
+      demo: !!r.demo,
       items: (products[0] ? products[0].name : '注文') + (products.length > 1 ? ' ほか ' + products.length + '品目' : ''),
       amount: subtotal,
       status: 'pending',
@@ -5179,7 +5313,7 @@ function renderOrderDetail(id){
   var o = (Array.isArray(HISTORY_DATA) ? HISTORY_DATA : []).find(function(r){ return r.id === id; });
   if (!o) { showToast('注文が見つかりません', false); return false; }
   odCurrentId = id;
-  odSetText('od-id', o.id);
+  odSetText('od-id', o.id + (o.demo ? '（デモ）' : ''));
   odSetText('od-date', '注文日 ' + (o.orderDate || o.date || '—'));
   // Status stepper (sc-track と同じ tk-stepper を流用)
   var step = statusToStepIndex(o.status);
@@ -5227,15 +5361,34 @@ function renderOrderDetail(id){
     } else if (o.status === 'pending' && isChangeable(dkey)) {
       bb.innerHTML = '<div class="od-actions"><button class="btn btn-primary" onclick="startAddOn(odCurrentId)">この便に追加</button>' +
         '<button class="btn btn-danger-line" onclick="askCancel(odCurrentId)">取り消す</button></div>' +
-        '<div class="od-note" style="margin-top:8px">追加・取り消しは届け日の2日前まで</div>';
+        '<div class="od-note" style="margin-top:8px">追加・取り消しは届け日の2日前まで</div>' + demoShipButton(o);
     } else if (o.status === 'pending') {
-      bb.innerHTML = '<div class="od-note">届け日の2日前を過ぎたので、追加・取り消しは今野さんに連絡してください</div>';
+      bb.innerHTML = '<div class="od-note">届け日の2日前を過ぎたので、追加・取り消しは今野さんに連絡してください</div>' + demoShipButton(o);
     } else {
       bb.innerHTML = '';
     }
     bb.style.display = bb.innerHTML ? 'block' : 'none';
   }
   return true;
+}
+// v3.0 デモ（案件番号 AT000 などの注文）：材木店の手配を待たずに「配送中」まで進めて見せる
+function demoShipButton(o){
+  if (!o || !o.demo || o.status !== 'pending') return '';
+  return '<button class="btn btn-secondary btn-block" style="margin-top:10px;height:46px;font-size:14px;" onclick="demoShip(odCurrentId)">（デモ）手配が済んだことにする</button>';
+}
+function demoShip(id){
+  showLoading(true);
+  gasPost(Object.assign({ action: 'demoShip', orderId: id }, authPayload()))
+    .then(function(r){
+      showLoading(false);
+      if (!r || !r.ok) { showToast(authErrorMessage(r) || 'デモの注文を進められませんでした', false); return; }
+      for (var i = 0; i < HISTORY_DATA.length; i++) { if (HISTORY_DATA[i].id === id) { HISTORY_DATA[i].status = 'shipping'; break; } }
+      persistHistory();
+      renderOrderDetail(id);
+      if (typeof renderHistory === 'function') renderHistory();
+      showToast('配送中にしました（デモ）。LINE に知らせが届きます', true);
+    })
+    .catch(function(){ showLoading(false); showToast('通信できませんでした。もう一度お試しください', false); });
 }
 function openHistoryDetail(id){
   var act = document.querySelector('.screen.active');
@@ -5512,6 +5665,7 @@ function saveSiteWithAnken(anken){
   if (idx >= 0) sites[idx] = site; else sites.unshift(site);
   if (sites.length > MAX_SITES) sites = sites.slice(0, MAX_SITES);
   persistSites();
+  pushSitesToServer();   // v3.0：サーバーにも送る（送れなければ次に開いたときに送り直す）
   // 配送条件で選んでいた現場を直したら、選択中の値も入れ替える
   if (delivery.siteId === site.id) { delivery.site = site.name; delivery.anken = site.anken; delivery.address = site.address; delivery.siteTime = site.enterTime; }
   showToast(idx >= 0 ? '現場を保存しました' : '現場を登録しました', true);
