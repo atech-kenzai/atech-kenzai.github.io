@@ -2716,8 +2716,8 @@ body.sheet-open{overflow:hidden;}
       <button class="dl-add-site" onclick="openRulesSheet()">マンションの決まりを書く・直す</button>
       <div class="mark-box" id="conf-mark-box"></div>
       <button class="dl-add-site" onclick="openDrawSheet()">置き場を書く（図面か写真に印）</button>
-      <div class="rl-field"><label for="conf-note">この注文の配送の注意（なくてよい）</label>
-        <textarea class="conf-note" id="conf-note" maxlength="300" placeholder="例 長い物は階段で上げる／エントランス前に停めない" oninput="delivery.note=this.value"></textarea></div>
+      <div class="rl-field"><label for="conf-note">この注文の注意（受け取る人がいつもと違う日・置き方など。なくてよい）</label>
+        <textarea class="conf-note" id="conf-note" maxlength="300" placeholder="例 この日は山田さんが受け取る／長い物は階段で上げる" oninput="delivery.note=this.value"></textarea></div>
     </div>
 
     <!-- Payment amount -->
@@ -2745,7 +2745,7 @@ body.sheet-open{overflow:hidden;}
   </div>
 
   <div class="bottom-bar">
-    <button class="btn btn-primary btn-block" onclick="submitOrder()" style="height:54px;font-size:16px;">注文を確定する</button>
+    <button class="btn btn-primary btn-block" onclick="submitOrderChecked()" style="height:54px;font-size:16px;">注文を確定する</button>
   </div>
 </div>
 
@@ -3795,6 +3795,82 @@ function eachProduct(fn){
   }
 }
 // 今公開中の商品（単価あり）を品名で引く。無ければ null
+/* --- v3.1 単位の取り違えを防ぐ：「1箱（100本）」の品は、数＝箱の数。確認画面では「60箱（6,000本）」と見せる --- */
+// 全角の数字・かっこ・カンマ・空白があっても読む（商品マスタの書き方が少し変わっても黙って抜けないように）
+function normUnitText(t){
+  return String(t || '').replace(/[０-９]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/（/g, '(').replace(/）/g, ')').replace(/[，,]/g, '').replace(/[\s　]+/g, '');
+}
+// 「1箱（100本）」→ { word:'箱', inner:100, innerWord:'本' }／「1箱（約100本入り）」→ 同じ＋approx／「1本（9本単位）」→ { word:'本', note:'9本単位' }／「1枚」→ { word:'枚' }
+// かっこはあるのに中の数が読めない「1箱（大）」は { word:'箱', packed:true }（数を確かめる側に入れる）
+function unitParts(unit){
+  var u = normUnitText(unit);
+  var m = u.match(/^1([^()0-9]+?)(?:\((.*)\))?$/);
+  if (!m) return null;
+  var r = { word: m[1] };
+  if (m[2] != null) {
+    var inner = m[2];
+    var mi = inner.match(/^(約)?(\d+)([^\d]*?)(入り?)?$/);
+    if (/単位/.test(inner)) r.note = inner;
+    else if (mi && Number(mi[2]) > 0) { r.inner = Number(mi[2]); r.innerWord = mi[3] || ''; r.approx = !!mi[1]; }
+    else r.packed = true;
+  }
+  return r;
+}
+function fmtNum(n){ return Number(n).toLocaleString('ja-JP'); }   // 端末の言葉に関係なく「6,000」（ドイツ語などで「6.000」＝6 に読めないように）
+function qtyWithUnit(qty, unit){
+  var q = Number(qty) || 0;
+  var up = unitParts(unit);
+  if (!up) return '×' + fmtNum(q);
+  var t = fmtNum(q) + up.word;
+  if (up.inner) t += '（' + (up.approx ? '約' : '') + fmtNum(q * up.inner) + up.innerWord + '）';
+  else if (up.note) t += '（' + up.note + '）';
+  return t;
+}
+// 品物の画面に出す一言：「数は箱の数です（1箱＝100本）」／名前に（9入）がある「1本」の品は「数は本数です（9本で1束）」
+function unitHint(prod){
+  if (!prod) return '';
+  var up = unitParts(prod.unit);
+  if (!up) return '';
+  if (up.inner) return '数は' + up.word + 'の数です（1' + up.word + '＝' + (up.approx ? '約' : '') + fmtNum(up.inner) + up.innerWord + '）';
+  if (up.packed) return '数は' + up.word + 'の数です';
+  var m = normUnitText(prod.name).match(/\((\d+)入り?\)/);
+  if (m && up.word === '本') return '数は本数です（' + m[1] + '本で1束）';
+  return '';
+}
+function unitOfCartLine(name){
+  var c = cart[name];
+  var prod = findProductByName(name) || (c && c.custom && c.custom.base ? findProductByName(c.custom.base) : null);
+  return (prod && prod.unit) || '';
+}
+var KC_BIG_PACK_QTY = 10;     // 箱・パック・束の品をこの数以上頼むとき、送る前に数を確かめる
+var KC_BIG_PIECES = 3000;     // または中身の合計がこの数以上のとき（1箱1,000本のビスを3箱など）
+function bigPackLines(){
+  var out = [];
+  Object.keys(cart).forEach(function(n){
+    if (cart[n].custom) return;
+    var prod = findProductByName(n);
+    var up = prod && unitParts(prod.unit);
+    if (!up || !(up.inner || up.packed)) return;
+    var q = Number(cart[n].qty) || 0;
+    if (q >= KC_BIG_PACK_QTY || (up.inner && q * up.inner >= KC_BIG_PIECES)) out.push('・' + n + '：' + qtyWithUnit(q, prod.unit));
+  });
+  return out;
+}
+// 注文を確定する：数の大きい箱の品があれば、画面のシートで確かめてから送る（window.confirm は LINE の中で出ないことがあるので使わない）
+function submitOrderChecked(){
+  if (submittingOrder) return;
+  var big = bigPackLines();
+  if (!big.length) { submitOrder(); return; }
+  document.getElementById('cf2-title').textContent = '数を確かめてください';
+  document.getElementById('cf2-msg').textContent = '箱・パック・束の数です。\n' + big.join('\n') +
+    '\n\n合っていれば「この数で注文する」。直すときは「やめる」を押して、かごに戻って数を変えてください。';
+  var ok = document.getElementById('cf2-ok');
+  ok.textContent = 'この数で注文する';
+  ok.onclick = function(){ closeSheets(); submitOrder(); };
+  showSheet('confirm-sheet');
+}
+
 function findProductByName(name){
   var hit = null, catIdx = -1;
   eachProduct(function(p, i){ if (p && p.name === name) { hit = p; catIdx = i; return true; } });
@@ -3862,7 +3938,8 @@ function renderProductSheet(){
   var qty = cart[p.name] ? cart[p.name].qty : 0;
   document.getElementById('ps-photo').innerHTML = photoHtml(p.name, p.image, 'ph-lg');
   document.getElementById('ps-name').textContent = p.name;
-  document.getElementById('ps-unit').textContent = '単位：' + (p.unit || '個');
+  var uh = unitHint(p);
+  document.getElementById('ps-unit').textContent = '単位：' + (p.unit || '個') + (uh ? '。' + uh : '');
   if (p.custom) {
     document.getElementById('ps-price').innerHTML = '<span class="price-later">単価は手配時</span>';
     document.getElementById('ps-qty').innerHTML = '<button class="size-btn" onclick="openSizeSheetFor(sheetProduct)">寸法を書く</button>';
@@ -4875,7 +4952,7 @@ function renderConfirmScreen(){
       '<div class="cf-item-body">'+
         '<div class="cf-item-name">'+escHtml(name)+'</div>'+
         '<div class="cf-item-meta">'+
-          '<span class="cf-item-qty">×'+cart[name].qty+'</span>'+
+          '<span class="cf-item-qty">'+escHtml(qtyWithUnit(cart[name].qty, unitOfCartLine(name)))+'</span>'+
           (cart[name].custom ? '<span>'+laterLabel(cart[name].custom)+'</span>' : '<span>@¥'+cart[name].price.toLocaleString()+'</span>')+
         '</div>'+
       '</div>'+
@@ -5168,7 +5245,7 @@ function onOrderAccepted(r, oid, dl, now){
 /* -------------------- legacy aliases (live callers) -------------------- */
 function loadSites(){ ensureSites(); }
 function loadOrderHistory(){ loadHistory(); }
-function confirmOrder(){ submitOrder(); }
+function confirmOrder(){ submitOrderChecked(); }
 function filterHistory(el){ if (el) toggleHistoryFilter(el); else renderHistory(); }
 
 /* ---------- History ---------- */
@@ -5332,7 +5409,7 @@ function renderOrderDetail(id){
     var line = (p.price||0) * (p.qty||0);
     html += '<div class="cf-item">'+photoHtml(p.name, imageForName(p.name), 'ph-md')+
       '<div class="cf-item-body"><div class="cf-item-name">'+escHtml(p.name)+'</div>'+
-      '<div class="cf-item-meta"><span class="cf-item-qty">×'+(p.qty||0)+'</span>'+(isLaterPriced(p) ? '<span>'+laterLabel(parseCustomName(p.name))+'</span>' : '<span>@¥'+(p.price||0).toLocaleString()+'</span>')+'</div></div>'+
+      '<div class="cf-item-meta"><span class="cf-item-qty">'+escHtml(qtyWithUnit(p.qty||0, (p.unit || ((findProductByName(p.name) || (parseCustomName(p.name) ? findProductByName(parseCustomName(p.name).base) : null) || {}).unit) || '')))+'</span>'+(isLaterPriced(p) ? '<span>'+laterLabel(parseCustomName(p.name))+'</span>' : '<span>@¥'+(p.price||0).toLocaleString()+'</span>')+'</div></div>'+
       (isLaterPriced(p) ? '<div class="cf-item-amt" style="font-size:12px">手配時</div>' : '<div class="cf-item-amt"><span class="yen">¥</span>'+line.toLocaleString()+'</div>')+'</div>';
   });
   var itemsEl = document.getElementById('od-items-list');
