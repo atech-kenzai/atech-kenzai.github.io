@@ -26,6 +26,7 @@
   td { padding: 6px 4px; border-bottom: 1px solid #eee; vertical-align: top; overflow-wrap: anywhere; }
   td.k { color: #555; width: 8em; white-space: nowrap; }
   td.q { text-align: right; white-space: nowrap; font-weight: 700; }
+  td.q small { display: block; font-size: 12px; font-weight: 400; color: #555; }
   .big { font-size: 22px; font-weight: 800; }
   .cancel { background: #fde8e6; color: #b23a2f; border-color: #f1b8b1; font-weight: 800; font-size: 18px; text-align: center; }
   .note { white-space: pre-wrap; }
@@ -88,6 +89,24 @@
   }
   function str(v) { return v == null ? '' : String(v); }
 
+  // v3.2 数に単位を付ける（画面の index.html の unitParts と同じ読み方）
+  // 「1箱（100本）」で3 → 3箱／1箱＝100本　「1本」で7・品名に（9入） → 7本／本数です（1束＝9本）　単位が無い・読めない → ×3
+  function normUnitText(t) {
+    return str(t).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/（/g, '(').replace(/）/g, ')').replace(/[，,]/g, '').replace(/[\s　]+/g, '');
+  }
+  function qtyText(q, unit, name) {
+    var n = q.toLocaleString('ja-JP');
+    var u = str(unit).trim();
+    var m = normUnitText(u).match(/^1([^()0-9]+?)(?:\((.*)\))?$/);
+    if (!m) return { main: '×' + n, sub: u ? '単位：' + u : '' };
+    var sub = '';
+    if (m[2]) sub = /単位/.test(m[2]) ? m[2] : '1' + m[1] + '＝' + m[2].replace(/\d{4,}/g, function (x) { return Number(x).toLocaleString('ja-JP'); });
+    var pack = m[1] === '本' && normUnitText(name).match(/\((\d+)入り?\)/);
+    if (pack) sub = '本数です（1束＝' + pack[1] + '本）';
+    return { main: n + m[1], sub: sub };
+  }
+
   function render(d) {
     var msg = document.getElementById('msg');
     if (msg) msg.parentNode.removeChild(msg);
@@ -143,7 +162,10 @@
       if (it && it.add) name.appendChild(el('span', 'tag', '追加'));
       tr.appendChild(name);
       var q = Number(it && it.qty) || 0;
-      tr.appendChild(el('td', 'q', q > 0 ? '×' + q : '数は要確認'));
+      var qt = q > 0 ? qtyText(q, it.unit, it.name) : { main: '数は要確認', sub: '' };
+      var qd = el('td', 'q', qt.main);
+      if (qt.sub) qd.appendChild(el('small', '', qt.sub));
+      tr.appendChild(qd);
       t2.appendChild(tr);
     });
     if (!items.length) { var tr0 = el('tr'); tr0.appendChild(el('td', '', '（品目なし）')); tr0.appendChild(el('td')); t2.appendChild(tr0); }
