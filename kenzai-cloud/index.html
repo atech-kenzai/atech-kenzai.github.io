@@ -691,7 +691,7 @@ input,textarea,select{font-family:inherit;color:inherit;letter-spacing:inherit;}
 }
 
 /* Product grid */
-#product-area{padding:20px 14px 20px;}
+#product-area{padding:20px 14px calc(120px + env(safe-area-inset-bottom));}  /* 下は合計のバー（約80px。幅の狭い端末は約95px）より広くとる。狭いと一番下の商品の数量ボタンが隠れる */
 .product-group-head{
   font-size:11px;font-weight:600;
   color:var(--label-tertiary);
@@ -2201,7 +2201,7 @@ body.sheet-open{overflow:hidden;}
 .tk-items .amt-later,.tk-pin-meta .amt-later{font-size:inherit;}
 .tk-items .amt-later-add,.tk-pin-meta .amt-later-add{display:inline;font-size:inherit;color:inherit;}
 .cs-total b,.h-amt,#cmp-order-amt{text-align:right;}
-#sc-cart.bar-2line #product-area{padding-bottom:40px;}  /* 合計のバーが1行分高くなるぶん、下の余白も足す */
+#sc-cart.bar-2line #product-area{padding-bottom:calc(150px + env(safe-area-inset-bottom));}  /* 合計のバーが1行分高くなるぶん、下の余白も足す */
 .sz-plain{border:1px solid var(--separator-strong);border-radius:12px;padding:12px;margin:14px 0 0;}
 .sz-plain[hidden]{display:none;}
 .sz-plain legend{font-size:13px;font-weight:700;color:var(--label);padding:0 4px;}
