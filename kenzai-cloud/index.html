@@ -2200,7 +2200,7 @@ body.sheet-open{overflow:hidden;}
 .amt-later-add{display:block;font-size:11.5px;font-weight:600;letter-spacing:0;line-height:1.4;margin-top:3px;color:var(--label-secondary);}
 .tk-items .amt-later,.tk-pin-meta .amt-later{font-size:inherit;}
 .tk-items .amt-later-add,.tk-pin-meta .amt-later-add{display:inline;font-size:inherit;color:inherit;}
-.cs-total b,.h-amt{text-align:right;}
+.cs-total b,.h-amt,#cmp-order-amt{text-align:right;}
 #sc-cart.bar-2line #product-area{padding-bottom:40px;}  /* 合計のバーが1行分高くなるぶん、下の余白も足す */
 .sz-plain{border:1px solid var(--separator-strong);border-radius:12px;padding:12px;margin:14px 0 0;}
 .sz-plain[hidden]{display:none;}
@@ -5286,7 +5286,7 @@ function onOrderAccepted(r, oid, dl, now){
   var idEl  = document.getElementById('cmp-order-id');   if (idEl)  idEl.textContent  = oid;
   var dEl   = document.getElementById('cmp-order-date'); if (dEl)   dEl.textContent   = dl;
   var tEl   = document.getElementById('cmp-order-time'); if (tEl)   tEl.textContent   = delivery.timeSent || delivery.time || '—';
-  var aEl   = document.getElementById('cmp-order-amt');  if (aEl)   aEl.innerHTML     = '<span class="yen">¥</span>'+subtotal.toLocaleString();
+  var aEl   = document.getElementById('cmp-order-amt');  if (aEl)   aEl.innerHTML     = orderAmountHtml({ amount: subtotal, products: products });
   var ci = document.getElementById('cmp-items');
   if (ci) {
     ci.hidden = !products.length;
