@@ -2362,7 +2362,7 @@ body.sheet-open{overflow:hidden;}
       <div class="login-form-title">利用の登録</div>
       <div class="login-field">
         <label class="form-label" for="reg-name">氏名</label>
-        <input type="text" class="input" id="reg-name" maxlength="40" placeholder="例：池戸 直人" autocomplete="name">
+        <input type="text" class="input" id="reg-name" maxlength="40" placeholder="例：山田 太郎" autocomplete="name">
       </div>
       <div class="login-field">
         <label class="form-label" for="reg-aff">所属</label>
@@ -3598,7 +3598,7 @@ function doLogin() {
     return;
   }
   // prototype: accept any non-empty credentials
-  currentCompany = id.indexOf('atech') >= 0 ? 'a-tech' : '早川工務店';
+  currentCompany = id.indexOf('atech') >= 0 ? 'a-tech' : '協力会社';
   currentUser    = id;
   KC_STORE.setItem('kenzai_company', currentCompany);
   KC_STORE.setItem('kenzai_user',    currentUser);
@@ -4095,7 +4095,7 @@ function renderAddOnBanner(){
 function startAddOn(id){
   var o = (Array.isArray(HISTORY_DATA) ? HISTORY_DATA : []).find(function(r){ return r.id === id; });
   if (!o) { showToast('注文が見つかりません', false); return; }
-  if (o.status !== 'pending' || !isChangeable(o.etaKey || o.deliveryDate)) { showToast('追加は今野さんに連絡してください', false); return; }
+  if (o.status !== 'pending' || !isChangeable(o.etaKey || o.deliveryDate)) { showToast('追加は手配の担当に連絡してください', false); return; }
   startOrder();
   var rootId = o.parentOrderId || o.id;
   var root = (Array.isArray(HISTORY_DATA) ? HISTORY_DATA : []).find(function(r){ return r.id === rootId; });
@@ -4129,7 +4129,7 @@ function doCancel(id){
   gasPost(Object.assign({ action: 'customerCancel', orderId: id }, authPayload()))
     .then(function(r){
       showLoading(false);
-      if (!r || !r.ok) { showToast(ORDER_ERROR_MESSAGES[r && r.error] || '取り消せませんでした。今野さんに連絡してください', false); return; }
+      if (!r || !r.ok) { showToast(ORDER_ERROR_MESSAGES[r && r.error] || '取り消せませんでした。手配の担当に連絡してください', false); return; }
       var o = HISTORY_DATA.find(function(x){ return x.id === id; });
       if (o) o.status = 'cancel';
       persistHistory();
@@ -5129,9 +5129,9 @@ var ORDER_ERROR_MESSAGES = {
   bad_qty: '数量を確かめてください',
   bad_size: '寸法を確かめてください（厚み1〜100・幅10〜1220・長さ10〜4000mm）',
   parent_not_found: '元の注文が見つかりませんでした。注文履歴から開き直してください',
-  parent_locked: '元の注文はもう手配が進んでいます。追加は今野さんに連絡してください',
-  too_late: '届け日の2日前を過ぎたので、今野さんに連絡してください',
-  not_cancellable: 'もう手配が進んでいるので取り消せません。今野さんに連絡してください',
+  parent_locked: '元の注文はもう手配が進んでいます。追加は手配の担当に連絡してください',
+  too_late: '届け日の2日前を過ぎたので、手配の担当に連絡してください',
+  not_cancellable: 'もう手配が進んでいるので取り消せません。手配の担当に連絡してください',
   no_items: '商品が選択されていません',
   bad_delivery_date: '希望日を選び直してください',
   order_id_conflict: 'もう一度お試しください',
@@ -5495,7 +5495,7 @@ function renderOrderDetail(id){
         '<button class="btn btn-danger-line" onclick="askCancel(odCurrentId)">取り消す</button></div>' +
         '<div class="od-note" style="margin-top:8px">追加・取り消しは届け日の2日前まで</div>' + demoShipButton(o);
     } else if (o.status === 'pending') {
-      bb.innerHTML = '<div class="od-note">届け日の2日前を過ぎたので、追加・取り消しは今野さんに連絡してください</div>' + demoShipButton(o);
+      bb.innerHTML = '<div class="od-note">届け日の2日前を過ぎたので、追加・取り消しは手配の担当に連絡してください</div>' + demoShipButton(o);
     } else {
       bb.innerHTML = '';
     }
